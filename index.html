@@ -6568,15 +6568,87 @@ function createStage(canvas) {
 
 return { createStage };
 })();
+M.music = await (async () => {
+// Nhạc nền "đảo nhỏ" kiểu máy game 8-bit: tự soạn, tự tổng hợp thành một vòng lặp liền mạch, không cần file.
+// Giọng Son trưởng. Giai điệu dùng đúng năm nốt mà tiếng trúng ô đang dùng, nên bắn lúc nào cũng hợp.
+const BPM = 144, ROOT = { G: 43, E: 40, C: 48, A: 45, D: 50 }, MINOR = 'EA';
+// Mỗi đoạn 4 ô nhịp: hợp âm, nhạc cụ, rồi các nốt [phách, cao độ, độ dài]
+const G4 = 67, A4 = 69, B4 = 71, D5 = 74, E5 = 76, G5 = 79, A5 = 81, B5 = 83;
+const HOP = [[0, B4, .5], [.5, D5, .5], [1, G5, .5], [2, G5, .5], [2.5, E5, .5], [3, D5, .75]];
+const RUN = [...HOP, [4, E5, .5], [4.5, G5, .5], [5, E5, .5], [6, E5, .5], [6.5, D5, .5], [7, G4, .75]];
+const CALL = [[0, E5, .5], [1, E5, .5], [1.5, G5, 1], [3, E5, .5], [3.5, G5, .5], [4, D5, .5], [5, D5, .5], [5.5, A5, 1], [7, G5, .5], [7.5, E5, .5]];
+const A1 = ['GCGD', 'pulse', [...RUN, ...HOP.map(([t, m, l]) => [t + 8, m, l]), [12, A5, .5], [12.5, G5, .5], [13, E5, .5], [13.5, D5, .5], [14, A4, .5], [14.5, B4, .5], [15, D5, .75]]];
+const A2 = ['GCDG', 'pulse', [...RUN, [8, A4, .5], [8.5, B4, .5], [9, D5, .5], [9.5, E5, .5], [10, D5, .5], [11, A5, .75], [12, G5, .5], [12.5, D5, .5], [13, B4, .5], [13.5, D5, .5], [14, G5, 1]]];
+const B1 = ['CDGE', 'square', [...CALL, [8, D5, .5], [8.5, E5, .5], [9, G5, .5], [9.5, A5, .5], [10, B5, 1], [11, G5, .75], [12, E5, .5], [12.5, G5, .5], [13, E5, .5], [13.5, D5, .5], [14, B4, 1.5]]];
+const B2 = ['CDGG', 'square', [...CALL, [8, B5, .5], [8.5, A5, .5], [9, G5, .5], [9.5, E5, .5], [10, D5, .5], [10.5, E5, .5], [11, G5, .5], [12, G5, .5], [13, G5, .5], [14, G5, 1]]];
+const REST = ['ECGD', 'pulse', [[0, B5, .5], [.5, G5, .5], [1, E5, .5], [2.5, G5, .5], [3, B5, .5], [4, G5, .5], [4.5, E5, .5], [5, G4, .5], [6.5, E5, .5], [7, G5, .5], [8, D5, .5], [8.5, G5, .5], [9, B5, .5], [10.5, A5, .5], [11, G5, .5], [12, A5, .5], [12.5, G5, .5], [13, E5, .5], [13.5, D5, .5], [14, E5, .5], [14.5, G5, .5], [15, A5, .75]]];
+const PARTS = [A1, A2, B1, B2, A1, A2, REST, B1, B2];
+const BEATS = PARTS.length * 16;
+const SCORE = PARTS.flatMap(([chords, lead, tune], p) => {
+  const calm = PARTS[p] === REST, out = tune.map(([at, midi, len]) => ({ at, midi, len, voice: lead, vol: lead === 'square' ? .3 : .36 }));
+  [...chords].forEach((c, bar) => {
+    const b = bar * 4, low = ROOT[c], mid = low + (low < 45 ? 12 : 0), third = mid + 12 + (MINOR.includes(c) ? 3 : 4), fifth = mid + 7, add = (at, midi, voice, vol, len = 1) => out.push({ at: b + at, midi, len, voice, vol });
+    [[0, low], [1, low + 12], [2, low + (low < 45 ? 7 : -5)], [3, low + 12]].forEach(([at, m]) => { if (!calm || at % 2 === 0) add(at, m, 'triangle', at % 2 ? .3 : .5, at % 2 ? .4 : .75); }); // bass nhún
+    for (let beat = 0; beat < 4; beat++) { add(beat + .5, third, 'arp', .15, .25); add(beat + .75, beat % 2 ? mid + 12 : fifth, 'arp', .1, .25); } // hợp âm nảy vào nửa sau mỗi phách
+    for (let at = .5; at < 4; at += .5) if (at % 2 === 1) add(at, 0, 'noise', calm ? .05 : .11, .11); else if (at % 1 && !calm) add(at, 0, 'noise', .045, .04);
+  });
+  return out.map(n => ({ ...n, at: n.at + p * 16 }));
+});
+
+// Một chu kỳ sóng cho mỗi kênh. Sóng vuông chỉ giữ vài họa âm đầu, nên vẫn ra tiếng pixel mà không gắt tai.
+const SIZE = 1024, cycle = fn => Float32Array.from({ length: SIZE }, (_, i) => fn(i / SIZE));
+const box = duty => cycle(x => { let v = 0; for (let k = 1; k <= 11; k++) v += 1.1 / k * Math.sin(Math.PI * k * duty) * Math.exp(-k / 9) * Math.cos(6.283185307 * k * x); return v; });
+const WAVES = { pulse: box(.25), square: box(.5), arp: box(.125), triangle: cycle(x => Math.round((1 - Math.abs(x * 2 - 1) * 2) * 7.5) / 7.5) };
+const HOLD = { pulse: [.34, .4], square: [.6, .7], arp: [.07, 0], triangle: [.5, .5] }; // [tắt dần sau mấy giây, mức giữ lại]
+function sample({ voice, midi, len }, rate, noise) {
+  if (voice === 'noise') { const s = new Float32Array(Math.round(rate * len)); let v = 0; for (let i = 0; i < s.length; i++) { if (i % 3 === 0) v = noise() > 0 ? 1 : -1; s[i] = v * Math.min(1, i / 24) * (1 - i / s.length) ** 3; } return s; }
+  const dur = len * 60 / BPM * .88, wave = WAVES[voice], [fall, keep] = HOLD[voice], s = new Float32Array(Math.round(rate * dur)), f = 440 * 2 ** ((midi - 69) / 12) * SIZE / rate, lead = voice === 'pulse' || voice === 'square'; let ph = 0, vol = 0;
+  for (let i = 0; i < s.length; i++) {
+    const t = i / rate, want = Math.round((keep + (1 - keep) * Math.exp(-t / fall)) * 15) / 15 * Math.min(1, (dur - t) / .03); // độ to đi theo 16 nấc như máy cũ
+    vol += (want - vol) * .02; ph += f * (1 + (lead ? Math.sin(t * 36) * .005 * Math.min(1, Math.max(0, t - .25) * 4) : 0)); s[i] = wave[ph & SIZE - 1] * vol * Math.min(1, (s.length - i) / 60);
+  }
+  return s;
+}
+/* Trả dần để trình duyệt chia ra nhiều khung hình; giá trị cuối là cả vòng lặp.
+   Đuôi nốt và tiếng vọng tràn qua cuối thì vòng về đầu, nên chỗ nối không nghe thấy. */
+const rendering = function* (rate) {
+  const beat = 60 / BPM * rate, pcm = new Float32Array(Math.round(BEATS * beat)), made = new Map(); let seed = 7;
+  const noise = () => { seed = seed * 48271 % 2147483647; return seed / 1073741823.5 - 1; };
+  for (const n of SCORE) {
+    const id = n.voice + n.midi + '/' + n.len; if (!made.has(id)) made.set(id, sample(n, rate, noise)); const s = made.get(id);
+    for (const [late, vol] of n.voice === 'pulse' || n.voice === 'square' ? [[0, 1], [.75, .22], [1.5, .08]] : [[0, 1]]) {
+      const from = Math.round((n.at + late) * beat); for (let i = 0; i < s.length; i++) pcm[(from + i) % pcm.length] += s[i] * vol * n.vol;
+    }
+    yield;
+  }
+  let top = 0; const part = 1 << 16;
+  for (let a = 0; a < pcm.length; a += part, yield) for (let i = a, z = Math.min(a + part, pcm.length); i < z; i++) { const v = Math.abs(pcm[i]); if (v > top) top = v; }
+  for (let a = 0, k = .8 / top; a < pcm.length; a += part, yield) for (let i = a, z = Math.min(a + part, pcm.length); i < z; i++) pcm[i] *= k;
+  return pcm;
+};
+
+return { BEATS, SCORE, rendering };
+})();
 M.sound = await (async () => {
+const { rendering } = M.music;
+const RATE = 24000, MUSIC = .22; // MUSIC: độ to của nhạc nền so với tiếng bắn
 // Âm thanh tổng hợp, không cần file.
 function createSound() {
-  let ac, out, nb, muted = false;
+  let ac, out, nb, bed, tune, muted = false;
+  // Nhạc soạn dần từng chút ngay khi mở game, xong thì vào từ từ. Trình duyệt chỉ cho phát sau cú chạm đầu tiên.
+  const work = rendering(RATE), compose = () => { const stop = performance.now() + 4; let r; do r = work.next(); while (!r.done && performance.now() < stop); if (r.done) { tune = r.value; play(); } else setTimeout(compose, 12); };
+  const play = () => {
+    if (!ac || !tune || bed) return; const b = ac.createBuffer(1, tune.length, RATE), s = ac.createBufferSource(), t = ac.currentTime; b.copyToChannel(tune, 0); s.buffer = b; s.loop = true;
+    bed = ac.createGain(); bed.gain.setValueAtTime(0, t); bed.gain.linearRampToValueAtTime(MUSIC, t + 2); s.connect(bed); bed.connect(out); s.start();
+  };
+  const hush = s => { if (!bed) return; const g = bed.gain, t = ac.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(MUSIC * .25, t, .06); g.setTargetAtTime(MUSIC, t + s, .5); }; // nhường cho tiếng nổ, thắng, thua
+  setTimeout(compose, 300);
+  document.addEventListener('visibilitychange', () => { if (ac) (document.hidden ? ac.suspend() : ac.resume()).catch(() => {}); }); // chuyển app thì im
   const init = () => {
     if (ac) { if (ac.state !== 'running') ac.resume().catch(() => {}); return; }
     const A = window.AudioContext || window.webkitAudioContext; if (!A) return; ac = new A();
     out = ac.createGain(); out.gain.value = muted ? 0 : .5; out.connect(ac.destination);
-    nb = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    nb = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; play();
   };
   const env = (v, dur) => { const g = ac.createGain(), t = ac.currentTime; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + dur); g.connect(out); return g; };
   const tone = (f, dur, type = 'sine', v = .3, to = f) => { if (!ac) return; const o = ac.createOscillator(), t = ac.currentTime; o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur); o.connect(env(v, dur)); o.start(); o.stop(t + dur); };
@@ -6598,9 +6670,9 @@ function createSound() {
     cut(n) { const k = Math.min(1, n / 14); noise(.5 + k * .6, 700, .6 + k * .7, 60, 'lowpass'); tone(110, .5 + k * .5, 'sine', .5 + k * .4, 26); setTimeout(() => noise(.6 + k * .5, 1100, .3 + k * .3, 260), 260); },
     wait() { tone(260, .1, 'square', .07, 200); setTimeout(() => tone(200, .14, 'square', .07, 150), 110); },
     leave() { tone(620, .1, 'triangle', .14, 900); },
-    bang() { noise(.9, 900, 1.4, 45, 'lowpass'); tone(140, .7, 'sine', .9, 28); noise(.12, 3500, .5); },
-    win() { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, .28, 'triangle', .4), i * 110)); },
-    lose() { [392, 330, 262].forEach((f, i) => setTimeout(() => tone(f, .35, 'triangle', .35), i * 170)); },
+    bang() { hush(2.4); noise(.9, 900, 1.4, 45, 'lowpass'); tone(140, .7, 'sine', .9, 28); noise(.12, 3500, .5); },
+    win() { hush(1.2); [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, .28, 'triangle', .4), i * 110)); },
+    lose() { hush(1.4); [392, 330, 262].forEach((f, i) => setTimeout(() => tone(f, .35, 'triangle', .35), i * 170)); },
   };
 }
 
